@@ -1,0 +1,75 @@
+name: Build ARC Faith APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cari project (zip atau file langsung)
+        run: |
+          set -e
+          echo "Isi repo:"; ls -la
+          ZIP=$(find . -maxdepth 2 -iname "*.zip" | head -n 1)
+          if [ -n "$ZIP" ]; then
+            echo "Mengekstrak: $ZIP"
+            rm -rf _build && mkdir _build
+            unzip -q "$ZIP" -d _build
+            ROOT=$(dirname "$(find _build -name settings.gradle.kts | head -n 1)")
+          elif [ -f settings.gradle.kts ]; then
+            ROOT="."
+            echo "Project ditemukan langsung di root repo"
+          else
+            echo "Tidak ada file .zip dan tidak ada settings.gradle.kts di repo."
+            exit 1
+          fi
+          echo "Project root: $ROOT"
+          echo "PROJECT_DIR=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Ringkasan error
+        if: failure()
+        run: |
+          {
+            echo "## Error build"
+            echo '```'
+            grep -n "^e: " build.log | head -40 || true
+            grep -n -A15 "What went wrong" build.log | head -60 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Simpan log lengkap
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARC-Faith-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          
